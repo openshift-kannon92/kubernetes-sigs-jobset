@@ -53,6 +53,11 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                             field_ref = jobset.models.io/k8s/api/core/v1/object_field_selector.io.k8s.api.core.v1.ObjectFieldSelector(
                                 api_version = '', 
                                 field_path = '', ), 
+                            file_key_ref = jobset.models.io/k8s/api/core/v1/file_key_selector.io.k8s.api.core.v1.FileKeySelector(
+                                key = '', 
+                                optional = True, 
+                                path = '', 
+                                volume_name = '', ), 
                             resource_field_ref = jobset.models.io/k8s/api/core/v1/resource_field_selector.io.k8s.api.core.v1.ResourceFieldSelector(
                                 container_name = '', 
                                 divisor = '', 
@@ -89,6 +94,7 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                                 ], 
                             path = '', 
                             port = '', 
+                            protocol = '', 
                             scheme = '', ), 
                         sleep = jobset.models.io/k8s/api/core/v1/sleep_action.io.k8s.api.core.v1.SleepAction(
                             seconds = 56, ), 
@@ -104,6 +110,7 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                             ], ), 
                     failure_threshold = 56, 
                     grpc = jobset.models.io/k8s/api/core/v1/grpc_action.io.k8s.api.core.v1.GRPCAction(
+                        mode = '', 
                         port = 56, 
                         service = '', ), 
                     http_get = jobset.models.io/k8s/api/core/v1/http_get_action.io.k8s.api.core.v1.HTTPGetAction(
@@ -115,6 +122,7 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                             ], 
                         path = '', 
                         port = '', 
+                        protocol = '', 
                         scheme = '', ), 
                     initial_delay_seconds = 56, 
                     period_seconds = 56, 
@@ -140,6 +148,7 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                             ], ), 
                     failure_threshold = 56, 
                     grpc = jobset.models.io/k8s/api/core/v1/grpc_action.io.k8s.api.core.v1.GRPCAction(
+                        mode = '', 
                         port = 56, 
                         service = '', ), 
                     http_get = jobset.models.io/k8s/api/core/v1/http_get_action.io.k8s.api.core.v1.HTTPGetAction(
@@ -151,6 +160,7 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                             ], 
                         path = '', 
                         port = '', 
+                        protocol = '', 
                         scheme = '', ), 
                     initial_delay_seconds = 56, 
                     period_seconds = 56, 
@@ -178,6 +188,15 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                         'key' : ''
                         }, ),
                 restart_policy = '',
+                restart_policy_rules = [
+                    jobset.models.io/k8s/api/core/v1/container_restart_rule.io.k8s.api.core.v1.ContainerRestartRule(
+                        action = '', 
+                        exit_codes = jobset.models.io/k8s/api/core/v1/container_restart_rule_on_exit_codes.io.k8s.api.core.v1.ContainerRestartRuleOnExitCodes(
+                            operator = '', 
+                            values = [
+                                56
+                                ], ), )
+                    ],
                 security_context = jobset.models.io/k8s/api/core/v1/security_context.io.k8s.api.core.v1.SecurityContext(
                     allow_privilege_escalation = True, 
                     app_armor_profile = jobset.models.io/k8s/api/core/v1/app_armor_profile.io.k8s.api.core.v1.AppArmorProfile(
@@ -216,6 +235,7 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                             ], ), 
                     failure_threshold = 56, 
                     grpc = jobset.models.io/k8s/api/core/v1/grpc_action.io.k8s.api.core.v1.GRPCAction(
+                        mode = '', 
                         port = 56, 
                         service = '', ), 
                     http_get = jobset.models.io/k8s/api/core/v1/http_get_action.io.k8s.api.core.v1.HTTPGetAction(
@@ -227,6 +247,7 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                             ], 
                         path = '', 
                         port = '', 
+                        protocol = '', 
                         scheme = '', ), 
                     initial_delay_seconds = 56, 
                     period_seconds = 56, 
@@ -248,6 +269,9 @@ class TestIoK8sApiCoreV1Container(unittest.TestCase):
                     ],
                 volume_mounts = [
                     jobset.models.io/k8s/api/core/v1/volume_mount.io.k8s.api.core.v1.VolumeMount(
+                        bind_mount_options = [
+                            ''
+                            ], 
                         mount_path = '', 
                         mount_propagation = '', 
                         name = '', 

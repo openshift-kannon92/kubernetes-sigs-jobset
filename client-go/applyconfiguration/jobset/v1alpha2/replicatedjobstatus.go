@@ -1,9 +1,12 @@
 /*
-Copyright 2023 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
+
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
-    http://www.apache.org/licenses/LICENSE-2.0
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -16,13 +19,30 @@ package v1alpha2
 
 // ReplicatedJobStatusApplyConfiguration represents a declarative configuration of the ReplicatedJobStatus type for use
 // with apply.
+//
+// ReplicatedJobStatus defines the observed ReplicatedJobs Readiness.
 type ReplicatedJobStatusApplyConfiguration struct {
-	Name      *string `json:"name,omitempty"`
-	Ready     *int32  `json:"ready,omitempty"`
-	Succeeded *int32  `json:"succeeded,omitempty"`
-	Failed    *int32  `json:"failed,omitempty"`
-	Active    *int32  `json:"active,omitempty"`
-	Suspended *int32  `json:"suspended,omitempty"`
+	// name of the ReplicatedJob.
+	Name *string `json:"name,omitempty"`
+	// ready is the number of child Jobs where the number of ready pods and completed pods
+	// is greater than or equal to the total expected pod count for the Job (i.e., the minimum
+	// of job.spec.parallelism and job.spec.completions).
+	Ready *int32 `json:"ready,omitempty"`
+	// succeeded is the number of successfully completed child Jobs.
+	Succeeded *int32 `json:"succeeded,omitempty"`
+	// failed is the number of failed child Jobs.
+	Failed *int32 `json:"failed,omitempty"`
+	// active is the number of child Jobs with at least 1 pod in a running or pending state
+	// which are not marked for deletion.
+	Active *int32 `json:"active,omitempty"`
+	// suspended is the number of child Jobs which are in a suspended state.
+	Suspended *int32 `json:"suspended,omitempty"`
+	// jobRestarts tracks the number of times the Jobs have been individually restarted.
+	// That is, jobRestarts[jobIndex] is the number of times the restart action RestartJob or RestartJobAndIgnoreMaxRestarts have been executed for the Job with index jobIndex and led to its recreation without affecting the other Jobs.
+	JobRestarts []int32 `json:"jobRestarts,omitempty"`
+	// jobRestartsCountTowardsMax tracks the number of times the Jobs have been individually restarted that count towards the maximum allowed number of restarts.
+	// That is, jobRestartsCountTowardsMax[jobIndex] is the number of times the restart action RestartJob has been executed for the Job with index jobIndex and led to its recreation without affecting the other Jobs.
+	JobRestartsCountTowardsMax []int32 `json:"jobRestartsCountTowardsMax,omitempty"`
 }
 
 // ReplicatedJobStatusApplyConfiguration constructs a declarative configuration of the ReplicatedJobStatus type for use with
@@ -76,5 +96,25 @@ func (b *ReplicatedJobStatusApplyConfiguration) WithActive(value int32) *Replica
 // If called multiple times, the Suspended field is set to the value of the last call.
 func (b *ReplicatedJobStatusApplyConfiguration) WithSuspended(value int32) *ReplicatedJobStatusApplyConfiguration {
 	b.Suspended = &value
+	return b
+}
+
+// WithJobRestarts adds the given value to the JobRestarts field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the JobRestarts field.
+func (b *ReplicatedJobStatusApplyConfiguration) WithJobRestarts(values ...int32) *ReplicatedJobStatusApplyConfiguration {
+	for i := range values {
+		b.JobRestarts = append(b.JobRestarts, values[i])
+	}
+	return b
+}
+
+// WithJobRestartsCountTowardsMax adds the given value to the JobRestartsCountTowardsMax field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the JobRestartsCountTowardsMax field.
+func (b *ReplicatedJobStatusApplyConfiguration) WithJobRestartsCountTowardsMax(values ...int32) *ReplicatedJobStatusApplyConfiguration {
+	for i := range values {
+		b.JobRestartsCountTowardsMax = append(b.JobRestartsCountTowardsMax, values[i])
+	}
 	return b
 }

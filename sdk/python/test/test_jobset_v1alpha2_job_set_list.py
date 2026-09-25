@@ -91,6 +91,9 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                     jobset.models.jobset_v1alpha2_failure_policy_rule.JobsetV1alpha2FailurePolicyRule(
                                         action = '', 
                                         name = '', 
+                                        on_job_failure_message_patterns = [
+                                            ''
+                                            ], 
                                         on_job_failure_reasons = [
                                             ''
                                             ], 
@@ -120,21 +123,65 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                             success_policy = jobset.models.jobset_v1alpha2_success_policy.JobsetV1alpha2SuccessPolicy(
                                 operator = '', ), 
                             suspend = True, 
-                            ttl_seconds_after_finished = 56, ), 
+                            ttl_seconds_after_finished = 56, 
+                            volume_claim_policies = [
+                                jobset.models.jobset_v1alpha2_volume_claim_policy.JobsetV1alpha2VolumeClaimPolicy(
+                                    retention_policy = jobset.models.jobset_v1alpha2_volume_retention_policy.JobsetV1alpha2VolumeRetentionPolicy(
+                                        when_deleted = '', ), 
+                                    templates = [
+                                        jobset.models.io/k8s/api/core/v1/persistent_volume_claim.io.k8s.api.core.v1.PersistentVolumeClaim(
+                                            api_version = '', 
+                                            kind = '', 
+                                            status = jobset.models.io/k8s/api/core/v1/persistent_volume_claim_status.io.k8s.api.core.v1.PersistentVolumeClaimStatus(
+                                                access_modes = [
+                                                    ''
+                                                    ], 
+                                                allocated_resource_statuses = {
+                                                    'key' : ''
+                                                    }, 
+                                                allocated_resources = {
+                                                    'key' : ''
+                                                    }, 
+                                                capacity = {
+                                                    'key' : ''
+                                                    }, 
+                                                conditions = [
+                                                    jobset.models.io/k8s/api/core/v1/persistent_volume_claim_condition.io.k8s.api.core.v1.PersistentVolumeClaimCondition(
+                                                        last_probe_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
+                                                        last_transition_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
+                                                        message = '', 
+                                                        reason = '', 
+                                                        status = '', 
+                                                        type = '', )
+                                                    ], 
+                                                current_volume_attributes_class_name = '', 
+                                                health_status = jobset.models.io/k8s/api/core/v1/volume_health_status.io.k8s.api.core.v1.VolumeHealthStatus(
+                                                    health_conditions = [
+                                                        jobset.models.io/k8s/api/core/v1/volume_health_condition.io.k8s.api.core.v1.VolumeHealthCondition(
+                                                            message = '', 
+                                                            reason = '', 
+                                                            status = '', )
+                                                        ], ), 
+                                                modify_volume_status = jobset.models.io/k8s/api/core/v1/modify_volume_status.io.k8s.api.core.v1.ModifyVolumeStatus(
+                                                    status = '', 
+                                                    target_volume_attributes_class_name = '', ), 
+                                                phase = '', ), )
+                                        ], )
+                                ], ), 
                         status = jobset.models.jobset_v1alpha2_job_set_status.JobsetV1alpha2JobSetStatus(
-                            conditions = [
-                                jobset.models.io/k8s/apimachinery/pkg/apis/meta/v1/condition.io.k8s.apimachinery.pkg.apis.meta.v1.Condition(
-                                    last_transition_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
-                                    message = '', 
-                                    observed_generation = 56, 
-                                    reason = '', 
-                                    status = '', 
-                                    type = '', )
-                                ], 
+                            current_in_place_restart_attempt = 56, 
+                            execution_attempts = 56, 
+                            previous_in_place_restart_attempt = 56, 
                             replicated_jobs_status = [
                                 jobset.models.jobset_v1alpha2_replicated_job_status.JobsetV1alpha2ReplicatedJobStatus(
                                     active = 56, 
                                     failed = 56, 
+                                    job_restarts = [
+                                        56
+                                        ], 
+                                    job_restarts_count_towards_max = [
+                                        56
+                                        ], 
                                     name = '', 
                                     ready = 56, 
                                     succeeded = 56, 
@@ -149,7 +196,9 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                     continue = '', 
                     remaining_item_count = 56, 
                     resource_version = '', 
-                    self_link = '', )
+                    self_link = '', 
+                    shard_info = jobset.models.io/k8s/apimachinery/pkg/apis/meta/v1/shard_info.io.k8s.apimachinery.pkg.apis.meta.v1.ShardInfo(
+                        selector = '', ), )
             )
         else:
             return JobsetV1alpha2JobSetList(
@@ -208,6 +257,9 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                                     jobset.models.jobset_v1alpha2_failure_policy_rule.JobsetV1alpha2FailurePolicyRule(
                                         action = '', 
                                         name = '', 
+                                        on_job_failure_message_patterns = [
+                                            ''
+                                            ], 
                                         on_job_failure_reasons = [
                                             ''
                                             ], 
@@ -237,21 +289,65 @@ class TestJobsetV1alpha2JobSetList(unittest.TestCase):
                             success_policy = jobset.models.jobset_v1alpha2_success_policy.JobsetV1alpha2SuccessPolicy(
                                 operator = '', ), 
                             suspend = True, 
-                            ttl_seconds_after_finished = 56, ), 
+                            ttl_seconds_after_finished = 56, 
+                            volume_claim_policies = [
+                                jobset.models.jobset_v1alpha2_volume_claim_policy.JobsetV1alpha2VolumeClaimPolicy(
+                                    retention_policy = jobset.models.jobset_v1alpha2_volume_retention_policy.JobsetV1alpha2VolumeRetentionPolicy(
+                                        when_deleted = '', ), 
+                                    templates = [
+                                        jobset.models.io/k8s/api/core/v1/persistent_volume_claim.io.k8s.api.core.v1.PersistentVolumeClaim(
+                                            api_version = '', 
+                                            kind = '', 
+                                            status = jobset.models.io/k8s/api/core/v1/persistent_volume_claim_status.io.k8s.api.core.v1.PersistentVolumeClaimStatus(
+                                                access_modes = [
+                                                    ''
+                                                    ], 
+                                                allocated_resource_statuses = {
+                                                    'key' : ''
+                                                    }, 
+                                                allocated_resources = {
+                                                    'key' : ''
+                                                    }, 
+                                                capacity = {
+                                                    'key' : ''
+                                                    }, 
+                                                conditions = [
+                                                    jobset.models.io/k8s/api/core/v1/persistent_volume_claim_condition.io.k8s.api.core.v1.PersistentVolumeClaimCondition(
+                                                        last_probe_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
+                                                        last_transition_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
+                                                        message = '', 
+                                                        reason = '', 
+                                                        status = '', 
+                                                        type = '', )
+                                                    ], 
+                                                current_volume_attributes_class_name = '', 
+                                                health_status = jobset.models.io/k8s/api/core/v1/volume_health_status.io.k8s.api.core.v1.VolumeHealthStatus(
+                                                    health_conditions = [
+                                                        jobset.models.io/k8s/api/core/v1/volume_health_condition.io.k8s.api.core.v1.VolumeHealthCondition(
+                                                            message = '', 
+                                                            reason = '', 
+                                                            status = '', )
+                                                        ], ), 
+                                                modify_volume_status = jobset.models.io/k8s/api/core/v1/modify_volume_status.io.k8s.api.core.v1.ModifyVolumeStatus(
+                                                    status = '', 
+                                                    target_volume_attributes_class_name = '', ), 
+                                                phase = '', ), )
+                                        ], )
+                                ], ), 
                         status = jobset.models.jobset_v1alpha2_job_set_status.JobsetV1alpha2JobSetStatus(
-                            conditions = [
-                                jobset.models.io/k8s/apimachinery/pkg/apis/meta/v1/condition.io.k8s.apimachinery.pkg.apis.meta.v1.Condition(
-                                    last_transition_time = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
-                                    message = '', 
-                                    observed_generation = 56, 
-                                    reason = '', 
-                                    status = '', 
-                                    type = '', )
-                                ], 
+                            current_in_place_restart_attempt = 56, 
+                            execution_attempts = 56, 
+                            previous_in_place_restart_attempt = 56, 
                             replicated_jobs_status = [
                                 jobset.models.jobset_v1alpha2_replicated_job_status.JobsetV1alpha2ReplicatedJobStatus(
                                     active = 56, 
                                     failed = 56, 
+                                    job_restarts = [
+                                        56
+                                        ], 
+                                    job_restarts_count_towards_max = [
+                                        56
+                                        ], 
                                     name = '', 
                                     ready = 56, 
                                     succeeded = 56, 

@@ -1,9 +1,12 @@
 /*
-Copyright 2023 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
+
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
-    http://www.apache.org/licenses/LICENSE-2.0
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -17,9 +20,17 @@ package v1alpha2
 // NetworkApplyConfiguration represents a declarative configuration of the Network type for use
 // with apply.
 type NetworkApplyConfiguration struct {
-	EnableDNSHostnames       *bool   `json:"enableDNSHostnames,omitempty"`
-	Subdomain                *string `json:"subdomain,omitempty"`
-	PublishNotReadyAddresses *bool   `json:"publishNotReadyAddresses,omitempty"`
+	// enableDNSHostnames allows pods to be reached via their hostnames.
+	// Pods will be reachable using the fully qualified pod hostname:
+	// <jobSet.name>-<spec.replicatedJob.name>-<job-index>-<pod-index>.<subdomain>
+	EnableDNSHostnames *bool `json:"enableDNSHostnames,omitempty"`
+	// subdomain is an explicit choice for a network subdomain name
+	// When set, any replicated job in the set is added to this network.
+	// Defaults to <jobSet.name> if not set.
+	Subdomain *string `json:"subdomain,omitempty"`
+	// publishNotReadyAddresses indicates if DNS records of pods should be published before the pods are ready.
+	// Defaults to True.
+	PublishNotReadyAddresses *bool `json:"publishNotReadyAddresses,omitempty"`
 }
 
 // NetworkApplyConfiguration constructs a declarative configuration of the Network type for use with

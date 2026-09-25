@@ -1,5 +1,5 @@
 /*
-Copyright 2023 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
@@ -18,7 +18,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"time"
 
@@ -26,9 +25,8 @@ import (
 	"github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	apiruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/cli-runtime/pkg/printers"
@@ -39,13 +37,10 @@ import (
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
 	jobsetv1alpha2ac "sigs.k8s.io/jobset/client-go/applyconfiguration/jobset/v1alpha2"
+	"sigs.k8s.io/jobset/pkg/constants"
 	"sigs.k8s.io/jobset/pkg/util/testing"
 	"sigs.k8s.io/jobset/test/util"
 )
-
-func shouldDumpNamespace() bool {
-	return os.Getenv("JOBSET_E2E_TESTS_DUMP_NAMESPACE") == "true"
-}
 
 var _ = ginkgo.Describe("JobSet", func() {
 
@@ -74,7 +69,7 @@ var _ = ginkgo.Describe("JobSet", func() {
 	ginkgo.AfterEach(func() {
 		// Dump the namespace content, optionally.
 		// This is only visible on failure since ginkgo.GinkgoWriter is being used.
-		if shouldDumpNamespace() {
+		if util.ShouldDumpNamespace() {
 			var printer printers.YAMLPrinter
 
 			fmt.Fprintf(ginkgo.GinkgoWriter, "\nDumping relevant resources in namespace %s:\n\n", ns.Name)
@@ -545,13 +540,8 @@ var _ = ginkgo.Describe("JobSet", func() {
 			ginkgo.By("Creating JobSet using Server-Side Apply")
 			jobSetConfig := serverSideApplyTestJobSet(ns, "test")
 
-			// Convert the JobSet apply configuration into a client.Object
-			u, err := apiruntime.DefaultUnstructuredConverter.ToUnstructured(jobSetConfig)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			patch := &unstructured.Unstructured{Object: u}
-
 			// Create the JobSet using Server-Side Apply
-			gomega.Expect(k8sClient.Patch(ctx, patch.DeepCopy(), client.Apply, client.ForceOwnership, fieldManagerName)).
+			gomega.Expect(k8sClient.Apply(ctx, jobSetConfig, client.ForceOwnership, fieldManagerName)).
 				To(gomega.Succeed())
 
 			// Wait for the JobSet to be created and get its initial generation
@@ -565,13 +555,13 @@ var _ = ginkgo.Describe("JobSet", func() {
 			generation := jobSet.Generation
 
 			ginkgo.By("Re-applying the same JobSet apply configuration once")
-			// Re-apply the original apply configuration
-			gomega.Expect(k8sClient.Patch(ctx, patch.DeepCopy(), client.Apply, client.ForceOwnership, fieldManagerName)).
+			jobSetConfig = serverSideApplyTestJobSet(ns, "test")
+			gomega.Expect(k8sClient.Apply(ctx, jobSetConfig, client.ForceOwnership, fieldManagerName)).
 				To(gomega.Succeed())
 
 			ginkgo.By("Re-applying the same JobSet apply configuration twice")
-			// Re-apply the original apply configuration
-			gomega.Expect(k8sClient.Patch(ctx, patch.DeepCopy(), client.Apply, client.ForceOwnership, fieldManagerName)).
+			jobSetConfig = serverSideApplyTestJobSet(ns, "test")
+			gomega.Expect(k8sClient.Apply(ctx, jobSetConfig, client.ForceOwnership, fieldManagerName)).
 				To(gomega.Succeed())
 
 			// Get the JobSet again and verify generation hasn't changed
@@ -588,6 +578,78 @@ var _ = ginkgo.Describe("JobSet", func() {
 			gomega.Expect(k8sClient.Delete(ctx, jobSet)).To(gomega.Succeed())
 		})
 	})
+	// This test runs JobSet with the VolumeClaimPolicies API.
+	ginkgo.When("VolumeClaimPolicies is enabled on JobSet", func() {
+		ginkgo.It("should create PVCs with multiple retention policies", func() {
+			ctx := context.Background()
+
+			// Create JobSet with VolumeClaimPolicies.
+			ginkgo.By("creating jobset with VolumeClaimPolicies")
+			js := volumeClaimTestJobSet(ns).Obj()
+
+			// Verify jobset created successfully.
+			ginkgo.By("checking that jobset creation succeeds")
+			gomega.Expect(k8sClient.Create(ctx, js)).Should(gomega.Succeed())
+
+			// Verify all jobs were created.
+			ginkgo.By("checking all jobs were created successfully")
+			gomega.Eventually(util.NumJobs, timeout, interval).WithArguments(ctx, k8sClient, js).Should(gomega.Equal(util.NumExpectedJobs(js)))
+
+			// Verify PVCs are created.
+			ginkgo.By("checking that two PVCs are created")
+			gomega.Eventually(func() (int, error) {
+				var pvcList corev1.PersistentVolumeClaimList
+				if err := k8sClient.List(ctx, &pvcList, client.InNamespace(ns.Name)); err != nil {
+					return -1, err
+				}
+				return len(pvcList.Items), nil
+			}, timeout, interval).Should(gomega.Equal(2))
+
+			// Check jobset completes successfully.
+			ginkgo.By("checking jobset completes successfully")
+			util.JobSetCompleted(ctx, k8sClient, js, timeout)
+
+			// Delete the JobSet.
+			ginkgo.By("deleting the jobset")
+			gomega.Expect(k8sClient.Delete(ctx, js)).To(gomega.Succeed())
+
+			// Verify that only single PVC is deleted.
+			ginkgo.By("checking that only single PVC is deleted")
+			gomega.Eventually(func() (int, error) {
+				var pvcList corev1.PersistentVolumeClaimList
+				if err := k8sClient.List(ctx, &pvcList, client.InNamespace(ns.Name)); err != nil {
+					return -1, err
+				}
+				return len(pvcList.Items), nil
+			}, timeout, interval).Should(gomega.Equal(1))
+
+		})
+	})
+
+	ginkgo.When("JobSet uses RestartJobSet failure policy action", func() {
+		ginkgo.It("should recover by recreating all jobs and succeeding eventually", func() {
+			ctx := context.Background()
+
+			ginkgo.By("creating jobset with RestartJobSet failure policy")
+			js := restartJobSetFailurePolicyTestJobSet(ns)
+
+			ginkgo.By("checking that jobset creation succeeds")
+			gomega.Expect(k8sClient.Create(ctx, js)).Should(gomega.Succeed())
+			gomega.Eventually(k8sClient.Get(ctx, types.NamespacedName{Name: js.Name, Namespace: js.Namespace}, &jobset.JobSet{}), timeout, interval).Should(gomega.Succeed())
+
+			ginkgo.By("checking jobset succeeds")
+			util.JobSetCompleted(ctx, k8sClient, js, timeout)
+
+			ginkgo.By("checking the jobset was properly restarted")
+			gomega.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: js.Name, Namespace: js.Namespace}, js)).Should(gomega.Succeed())
+			gomega.Expect(js.Status.Restarts).To(gomega.Equal(int32(1)))
+			gomega.Expect(js.Status.RestartsCountTowardsMax).To(gomega.Equal(int32(1)))
+
+			gomega.Expect(js.Status.ReplicatedJobsStatus[0].JobRestarts).To(gomega.BeNil())
+			gomega.Expect(js.Status.ReplicatedJobsStatus[0].JobRestartsCountTowardsMax).To(gomega.BeNil())
+		})
+	})
+
 }) // end of Describe
 
 // getPingCommand returns ping command for 4 hostnames
@@ -637,7 +699,7 @@ func pingTestJobSet(ns *corev1.Namespace) *testing.JobSetWrapper {
 					Containers: []corev1.Container{
 						{
 							Name:    "ping-test-container",
-							Image:   "bash:latest",
+							Image:   "docker.io/library/bash:latest",
 							Command: []string{"bash", "-c"},
 							Args:    []string{cmd},
 						},
@@ -672,7 +734,7 @@ func pingTestJobSetSubdomain(ns *corev1.Namespace) *testing.JobSetWrapper {
 					Containers: []corev1.Container{
 						{
 							Name:    "ping-test-container",
-							Image:   "bash:latest",
+							Image:   "docker.io/library/bash:latest",
 							Command: []string{"bash", "-c"},
 							Args:    []string{cmd},
 						},
@@ -694,7 +756,7 @@ func sleepTestJobSet(ns *corev1.Namespace, durationSeconds int32) *testing.JobSe
 					Containers: []corev1.Container{
 						{
 							Name:    "sleep-test-container",
-							Image:   "bash:latest",
+							Image:   "docker.io/library/bash:latest",
 							Command: []string{"bash", "-c"},
 							Args:    []string{fmt.Sprintf("sleep %d", durationSeconds)},
 						},
@@ -719,7 +781,7 @@ func dependsOnTestReplicatedJob(ns *corev1.Namespace, jobName string, numReplica
 				Containers: []corev1.Container{
 					{
 						Name:         "sleep-test-container",
-						Image:        "bash:latest",
+						Image:        "docker.io/library/bash:latest",
 						Command:      []string{"bash", "-c"},
 						Args:         []string{"sleep " + strconv.Itoa(sleepSeconds)},
 						StartupProbe: startupProbe,
@@ -745,7 +807,7 @@ func serverSideApplyTestJobSet(ns *corev1.Namespace, name string) *jobsetv1alpha
 								WithRestartPolicy(corev1.RestartPolicyNever).
 								WithContainers(corev1ac.Container().
 									WithName("test-container").
-									WithImage("bash:latest").
+									WithImage("docker.io/library/bash:latest").
 									WithCommand("bash", "-c").
 									WithArgs("echo 'Hello from server-side apply test'; sleep 5"),
 								),
@@ -755,4 +817,163 @@ func serverSideApplyTestJobSet(ns *corev1.Namespace, name string) *jobsetv1alpha
 				),
 			),
 		)
+}
+
+// volumeClaimTestJobSet creates a JobSet with VolumeClaimPolicies for testing shared storage
+func volumeClaimTestJobSet(ns *corev1.Namespace) *testing.JobSetWrapper {
+	jsName := "volume-test"
+	rjobName := "rjob"
+
+	return testing.MakeJobSet(jsName, ns.Name).
+		EnableDNSHostnames(true).
+		VolumeClaimPolicies([]jobset.VolumeClaimPolicy{
+			{
+				Templates: []corev1.PersistentVolumeClaim{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "shared-pvc-delete",
+						},
+						Spec: corev1.PersistentVolumeClaimSpec{
+							AccessModes: []corev1.PersistentVolumeAccessMode{
+								corev1.ReadWriteOnce,
+							},
+							Resources: corev1.VolumeResourceRequirements{
+								Requests: corev1.ResourceList{
+									corev1.ResourceStorage: resource.MustParse("1Gi"),
+								},
+							},
+						},
+					},
+				},
+				RetentionPolicy: &jobset.VolumeRetentionPolicy{
+					WhenDeleted: ptr.To(jobset.RetentionPolicyDelete),
+				},
+			},
+			{
+				Templates: []corev1.PersistentVolumeClaim{
+					{
+						ObjectMeta: metav1.ObjectMeta{
+							Name: "shared-pvc-retain",
+						},
+						Spec: corev1.PersistentVolumeClaimSpec{
+							AccessModes: []corev1.PersistentVolumeAccessMode{
+								corev1.ReadWriteOnce,
+							},
+							Resources: corev1.VolumeResourceRequirements{
+								Requests: corev1.ResourceList{
+									corev1.ResourceStorage: resource.MustParse("1Gi"),
+								},
+							},
+						},
+					},
+				},
+				RetentionPolicy: &jobset.VolumeRetentionPolicy{
+					WhenDeleted: ptr.To(jobset.RetentionPolicyRetain),
+				},
+			},
+		}).
+		ReplicatedJob(testing.MakeReplicatedJob(rjobName).
+			Job(testing.MakeJobTemplate("job", ns.Name).
+				PodSpec(corev1.PodSpec{
+					RestartPolicy: "Never",
+					InitContainers: []corev1.Container{
+						{
+							Name:    "test-init",
+							Image:   "docker.io/library/bash:latest",
+							Command: []string{"bash", "-c"},
+							Args: []string{
+								"echo 'Writing to shared volume that will be deleted' > /data-delete/test.txt && " +
+									"cat /data-delete/test.txt && " +
+									"echo 'Successfully accessed shared volume'",
+							},
+							VolumeMounts: []corev1.VolumeMount{
+								{
+									Name:      "shared-pvc-delete",
+									MountPath: "/data-delete",
+								},
+							},
+						},
+					},
+					Containers: []corev1.Container{
+						{
+							Name:    "test-container",
+							Image:   "docker.io/library/bash:latest",
+							Command: []string{"bash", "-c"},
+							Args: []string{
+								"echo 'Writing to shared volume that will be saved' > /data-retain/test.txt && " +
+									"cat /data-retain/test.txt && " +
+									"echo 'Successfully accessed shared volume'",
+							},
+							VolumeMounts: []corev1.VolumeMount{
+								{
+									Name:      "shared-pvc-retain",
+									MountPath: "/data-retain",
+								},
+							},
+						},
+					},
+				}).Obj()).
+			Replicas(2).
+			Obj())
+}
+
+// restartJobSetFailurePolicyTestJobSet creates a JobSet with RestartJobSet Failure Policy Action.
+func restartJobSetFailurePolicyTestJobSet(ns *corev1.Namespace) *jobset.JobSet {
+	jsName := "js-restart-jobset"
+	rjobName := "rjob"
+	replicas := 2
+
+	jobTemplate := testing.MakeJobTemplate("job", ns.Name).
+		PodSpec(corev1.PodSpec{
+			RestartPolicy: "Never",
+			Containers: []corev1.Container{
+				{
+					Name:    "test-container",
+					Image:   "docker.io/library/bash:latest",
+					Command: []string{"bash", "-c"},
+					Args: []string{
+						`if [[ "$JOB_INDEX" == "1" && "$RESTART_ATTEMPT" == "0" ]]; then echo "Failing intentionally"; exit 1; else echo "Succeeding"; exit 0; fi`,
+					},
+					Env: []corev1.EnvVar{
+						{
+							Name: "JOB_INDEX",
+							ValueFrom: &corev1.EnvVarSource{
+								FieldRef: &corev1.ObjectFieldSelector{
+									FieldPath: fmt.Sprintf("metadata.annotations['%s']", jobset.JobIndexKey),
+								},
+							},
+						},
+						{
+							Name: "RESTART_ATTEMPT",
+							ValueFrom: &corev1.EnvVarSource{
+								FieldRef: &corev1.ObjectFieldSelector{
+									FieldPath: fmt.Sprintf("metadata.annotations['%s']", constants.RestartsKey),
+								},
+							},
+						},
+					},
+				},
+			},
+		}).Obj()
+
+	// Use 0 retries to fail immediately and trigger BackoffLimitExceeded
+	jobTemplate.Spec.BackoffLimit = ptr.To[int32](0)
+
+	return testing.MakeJobSet(jsName, ns.Name).
+		FailurePolicy(&jobset.FailurePolicy{
+			MaxRestarts: 3,
+			Rules: []jobset.FailurePolicyRule{
+				{
+					Action: jobset.RestartJobSet,
+					OnJobFailureReasons: []string{
+						"BackoffLimitExceeded",
+					},
+				},
+			},
+		}).
+		ReplicatedJob(testing.MakeReplicatedJob(rjobName).
+			Job(jobTemplate).
+			Replicas(int32(replicas)).
+			Obj()).
+		Obj()
 }

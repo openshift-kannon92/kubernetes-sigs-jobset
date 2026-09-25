@@ -1,9 +1,12 @@
 /*
-Copyright 2023 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
+
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
-    http://www.apache.org/licenses/LICENSE-2.0
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -20,12 +23,38 @@ import (
 
 // JobSetStatusApplyConfiguration represents a declarative configuration of the JobSetStatus type for use
 // with apply.
+//
+// JobSetStatus defines the observed state of JobSet
 type JobSetStatusApplyConfiguration struct {
-	Conditions              []v1.ConditionApplyConfiguration        `json:"conditions,omitempty"`
-	Restarts                *int32                                  `json:"restarts,omitempty"`
-	RestartsCountTowardsMax *int32                                  `json:"restartsCountTowardsMax,omitempty"`
-	TerminalState           *string                                 `json:"terminalState,omitempty"`
-	ReplicatedJobsStatus    []ReplicatedJobStatusApplyConfiguration `json:"replicatedJobsStatus,omitempty"`
+	// conditions track status
+	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// restarts tracks the number of times the JobSet has been globally restarted.
+	// That is, restarts is the number of times the restart action RestartJobSet or RestartJobSetAndIgnoreMaxRestarts have been executed and led to the recreation of all Jobs.
+	Restarts *int32 `json:"restarts,omitempty"`
+	// restartsCountTowardsMax tracks the number of times the JobSet has been globally restarted that counts towards the maximum allowed number of restarts.
+	// That is, restartsCountTowardsMax is the number of times the restart action RestartJobSet has been executed and led to the recreation of all Jobs.
+	RestartsCountTowardsMax *int32 `json:"restartsCountTowardsMax,omitempty"`
+	// executionAttempts tracks the number of execution lifecycles of the JobSet.
+	// A value of nil indicates the JobSet has not yet executed (e.g. created suspended).
+	// A value of 0 indicates the initial execution attempt, and values > 0 indicate
+	// subsequent execution attempts triggered by failure policy restarts or suspend/resume cycles.
+	ExecutionAttempts *int32 `json:"executionAttempts,omitempty"`
+	// terminalState tracks the state of the JobSet when it finishes execution.
+	// It can be either Completed or Failed. Otherwise, it is empty by default.
+	TerminalState *string `json:"terminalState,omitempty"`
+	// replicatedJobsStatus tracks the number of JobsReady for each replicatedJob.
+	ReplicatedJobsStatus []ReplicatedJobStatusApplyConfiguration `json:"replicatedJobsStatus,omitempty"`
+	// previousInPlaceRestartAttempt tracks the previous in-place restart attempt
+	// of the JobSet. It is read by the agent. If the in-place restart
+	// attempt of the Pod is smaller than or equal to previousInPlaceRestartAttempt,
+	// the agent should restart its Pod in-place.
+	PreviousInPlaceRestartAttempt *int32 `json:"previousInPlaceRestartAttempt,omitempty"`
+	// currentInPlaceRestartAttempt tracks the current in-place restart attempt
+	// of the JobSet. It is read by the agent. If the in-place restart
+	// attempt of the Pod is equal to currentInPlaceRestartAttempt, the agent
+	// should lift its barrier to allow the worker container to
+	// start running.
+	CurrentInPlaceRestartAttempt *int32 `json:"currentInPlaceRestartAttempt,omitempty"`
 }
 
 // JobSetStatusApplyConfiguration constructs a declarative configuration of the JobSetStatus type for use with
@@ -63,6 +92,14 @@ func (b *JobSetStatusApplyConfiguration) WithRestartsCountTowardsMax(value int32
 	return b
 }
 
+// WithExecutionAttempts sets the ExecutionAttempts field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ExecutionAttempts field is set to the value of the last call.
+func (b *JobSetStatusApplyConfiguration) WithExecutionAttempts(value int32) *JobSetStatusApplyConfiguration {
+	b.ExecutionAttempts = &value
+	return b
+}
+
 // WithTerminalState sets the TerminalState field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the TerminalState field is set to the value of the last call.
@@ -81,5 +118,21 @@ func (b *JobSetStatusApplyConfiguration) WithReplicatedJobsStatus(values ...*Rep
 		}
 		b.ReplicatedJobsStatus = append(b.ReplicatedJobsStatus, *values[i])
 	}
+	return b
+}
+
+// WithPreviousInPlaceRestartAttempt sets the PreviousInPlaceRestartAttempt field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PreviousInPlaceRestartAttempt field is set to the value of the last call.
+func (b *JobSetStatusApplyConfiguration) WithPreviousInPlaceRestartAttempt(value int32) *JobSetStatusApplyConfiguration {
+	b.PreviousInPlaceRestartAttempt = &value
+	return b
+}
+
+// WithCurrentInPlaceRestartAttempt sets the CurrentInPlaceRestartAttempt field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the CurrentInPlaceRestartAttempt field is set to the value of the last call.
+func (b *JobSetStatusApplyConfiguration) WithCurrentInPlaceRestartAttempt(value int32) *JobSetStatusApplyConfiguration {
+	b.CurrentInPlaceRestartAttempt = &value
 	return b
 }

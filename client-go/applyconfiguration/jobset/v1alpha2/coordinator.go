@@ -1,9 +1,12 @@
 /*
-Copyright 2023 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
+
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
-    http://www.apache.org/licenses/LICENSE-2.0
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -16,10 +19,17 @@ package v1alpha2
 
 // CoordinatorApplyConfiguration represents a declarative configuration of the Coordinator type for use
 // with apply.
+//
+// Coordinator defines which pod can be marked as the coordinator for the JobSet workload.
 type CoordinatorApplyConfiguration struct {
+	// replicatedJob is the name of the ReplicatedJob which contains
+	// the coordinator pod.
 	ReplicatedJob *string `json:"replicatedJob,omitempty"`
-	JobIndex      *int    `json:"jobIndex,omitempty"`
-	PodIndex      *int    `json:"podIndex,omitempty"`
+	// jobIndex is the index of Job which contains the coordinator pod
+	// (i.e., for a ReplicatedJob with N replicas, there are Job indexes 0 to N-1).
+	JobIndex *int `json:"jobIndex,omitempty"`
+	// podIndex is the Job completion index of the coordinator pod.
+	PodIndex *int `json:"podIndex,omitempty"`
 }
 
 // CoordinatorApplyConfiguration constructs a declarative configuration of the Coordinator type for use with

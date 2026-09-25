@@ -1,10 +1,7 @@
 # JobSet
 
-[![GoReport Widget]][GoReport Status]
 [![Latest Release](https://img.shields.io/github/v/release/kubernetes-sigs/jobset?include_prereleases)](https://github.com/kubernetes-sigs/jobset/releases/latest)
-
-[GoReport Widget]: https://goreportcard.com/badge/github.com/kubernetes-sigs/jobset
-[GoReport Status]: https://goreportcard.com/report/github.com/kubernetes-sigs/jobset
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/kubernetes-sigs/jobset)
 
 JobSet is a Kubernetes-native API for managing a group of [k8s Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) as a unit. It aims to offer a unified API for deploying HPC (e.g., MPI) and AI/ML training workloads (PyTorch, Jax, Tensorflow etc.) on Kubernetes.
 
@@ -42,9 +39,9 @@ efficiently and improve ML training goodput.
   - ✔️ Unit Test [testgrid](https://testgrid.k8s.io/sig-apps#pull-jobset-test-unit-main).
   - ✔️ Integration Test [testgrid](https://testgrid.k8s.io/sig-apps#pull-jobset-test-integration-main)
   - ✔️ E2E Tests for Kubernetes
-    [1.31](https://testgrid.k8s.io/sig-apps#pull-jobset-test-e2e-main-1-31)
     [1.32](https://testgrid.k8s.io/sig-apps#pull-jobset-test-e2e-main-1-32)
     [1.33](https://testgrid.k8s.io/sig-apps#pull-jobset-test-e2e-main-1-33)
+    [1.34](https://testgrid.k8s.io/sig-apps#pull-jobset-test-e2e-main-1-34)
     on Kind.
 - ✔️ Monitoring via [metrics](https://jobset.sigs.k8s.io/docs/reference/metrics).
 - ✔️ Security: RBAC based accessibility.
@@ -57,7 +54,7 @@ efficiently and improve ML training goodput.
 To install the latest release of JobSet in your cluster, run the following command:
 
 ```shell
-kubectl apply --server-side -f https://github.com/kubernetes-sigs/jobset/releases/download/v0.8.0/manifests.yaml
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/jobset/releases/download/v0.12.0/manifests.yaml
 ```
 
 The controller runs in the `jobset-system` namespace.

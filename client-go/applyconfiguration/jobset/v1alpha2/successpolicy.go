@@ -1,9 +1,12 @@
 /*
-Copyright 2023 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
+
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
-    http://www.apache.org/licenses/LICENSE-2.0
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -21,8 +24,11 @@ import (
 // SuccessPolicyApplyConfiguration represents a declarative configuration of the SuccessPolicy type for use
 // with apply.
 type SuccessPolicyApplyConfiguration struct {
-	Operator             *jobsetv1alpha2.Operator `json:"operator,omitempty"`
-	TargetReplicatedJobs []string                 `json:"targetReplicatedJobs,omitempty"`
+	// operator determines either All or Any of the selected jobs should succeed to consider the JobSet successful
+	Operator *jobsetv1alpha2.Operator `json:"operator,omitempty"`
+	// targetReplicatedJobs are the names of the replicated jobs the operator will apply to.
+	// A null or empty list will apply to all replicatedJobs.
+	TargetReplicatedJobs []string `json:"targetReplicatedJobs,omitempty"`
 }
 
 // SuccessPolicyApplyConfiguration constructs a declarative configuration of the SuccessPolicy type for use with

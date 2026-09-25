@@ -1,5 +1,5 @@
 /*
-Copyright 2023 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,22 +26,29 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
-	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/apiserver/pkg/storage/names"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	jobset "sigs.k8s.io/jobset/api/jobset/v1alpha2"
+	"sigs.k8s.io/jobset/pkg/controllers"
+	"sigs.k8s.io/jobset/pkg/features"
 	"sigs.k8s.io/jobset/pkg/util/placement"
 )
 
-// maximum lnegth of the value of the managedBy field
+// maximum length of the value of the managedBy field
 const maxManagedByLength = 63
+const maxVolumeClaimLength = 63
 
 const (
 	// This is the error message returned by IsDNS1035Label when the given input
@@ -62,6 +70,14 @@ const (
 	// Error message returned by JobSet validation if the network subdomain
 	// will be longer than 63 characters.
 	subdomainTooLongErrMsg = ".spec.network.subdomain is too long, must be less than 63 characters"
+
+	// maxReplicasPerReplicatedJob limits the number of replicas when using the RestartJob action.
+	// The limit is based on the 1024 MaxItems of the JobRestarts field in ReplicatedJobStatus.
+	// See api/jobset/v1alpha2/jobset_types.go for more details.
+	maxReplicasPerReplicatedJob = 1024
+
+	// Default rule name for FailurePolicy
+	defaultRuleNameFmt = "failurePolicyRule%v"
 )
 
 // validOnJobFailureReasons stores supported values of the reason field of the condition of
@@ -77,38 +93,23 @@ var validOnJobFailureReasons = []string{
 
 //+kubebuilder:webhook:path=/mutate-jobset-x-k8s-io-v1alpha2-jobset,mutating=true,failurePolicy=fail,sideEffects=None,groups=jobset.x-k8s.io,resources=jobsets,verbs=create,versions=v1alpha2,name=mjobset.kb.io,admissionReviewVersions=v1
 
-// jobSetWebhook for defaulting and admission.
+// jobSetWebhook for defaulting and admission of JobSet.
 type jobSetWebhook struct {
-	client  client.Client
-	decoder *admission.Decoder
+	client client.Client
 }
 
-func NewJobSetWebhook(mgrClient client.Client) (*jobSetWebhook, error) {
-	return &jobSetWebhook{client: mgrClient}, nil
-}
+var _ admission.Defaulter[*jobset.JobSet] = (*jobSetWebhook)(nil)
+var _ admission.Validator[*jobset.JobSet] = (*jobSetWebhook)(nil)
 
-// InjectDecoder injects the decoder into the jobSetWebhook.
-func (j *jobSetWebhook) InjectDecoder(d *admission.Decoder) error {
-	j.decoder = d
-	return nil
-}
-
-func (j *jobSetWebhook) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).
-		For(&jobset.JobSet{}).
-		WithDefaulter(j).
-		WithValidator(j).
+func setupWebhookForJobSet(mgr ctrl.Manager) error {
+	return ctrl.NewWebhookManagedBy(mgr, &jobset.JobSet{}).
+		WithDefaulter(&jobSetWebhook{client: mgr.GetClient()}).
+		WithValidator(&jobSetWebhook{client: mgr.GetClient()}).
 		Complete()
 }
 
-const defaultRuleNameFmt = "failurePolicyRule%v"
-
 // Default performs defaulting of jobset values as defined in the JobSet API.
-func (j *jobSetWebhook) Default(ctx context.Context, obj runtime.Object) error {
-	js, ok := obj.(*jobset.JobSet)
-	if !ok {
-		return nil
-	}
+func (j *jobSetWebhook) Default(ctx context.Context, js *jobset.JobSet) error {
 	// Default success policy to operator "All" targeting all replicatedJobs.
 	if js.Spec.SuccessPolicy == nil {
 		js.Spec.SuccessPolicy = &jobset.SuccessPolicy{Operator: jobset.OperatorAll}
@@ -148,19 +149,33 @@ func (j *jobSetWebhook) Default(ctx context.Context, obj runtime.Object) error {
 		}
 	}
 
+	// Apply the default retention policy for the VolumeClaimPolicies.
+	for i, policy := range js.Spec.VolumeClaimPolicies {
+		if policy.RetentionPolicy == nil {
+			js.Spec.VolumeClaimPolicies[i].RetentionPolicy = &jobset.VolumeRetentionPolicy{
+				WhenDeleted: ptr.To(jobset.RetentionPolicyDelete),
+			}
+		}
+	}
+
 	return nil
 }
 
 //+kubebuilder:webhook:path=/validate-jobset-x-k8s-io-v1alpha2-jobset,mutating=false,failurePolicy=fail,sideEffects=None,groups=jobset.x-k8s.io,resources=jobsets,verbs=create;update,versions=v1alpha2,name=vjobset.kb.io,admissionReviewVersions=v1
 
 // ValidateCreate implements webhook.Validator so a webhook will be registered for the type
-func (j *jobSetWebhook) ValidateCreate(ctx context.Context, obj runtime.Object) (admission.Warnings, error) {
-	js, ok := obj.(*jobset.JobSet)
-	if !ok {
-		return nil, fmt.Errorf("expected a JobSet but got a %T", obj)
+func (j *jobSetWebhook) ValidateCreate(ctx context.Context, js *jobset.JobSet) (admission.Warnings, error) {
+	var allErrs []error
+	jobSetNameForValidation := getJobSetNameForValidation(js)
+
+	// Validate InPlaceRestart feature gate.
+	// The in-place restart API should be used only when the feature gate is enabled.
+	if !features.Enabled(features.InPlaceRestart) {
+		if js.Spec.FailurePolicy != nil && js.Spec.FailurePolicy.RestartStrategy == jobset.InPlaceRestart {
+			allErrs = append(allErrs, fmt.Errorf("InPlaceRestart restart strategy cannot be set when InPlaceRestart feature gate is disabled"))
+		}
 	}
 
-	var allErrs []error
 	// Validate that depends On can't be set for the first replicated job.
 	if len(js.Spec.ReplicatedJobs) > 0 && js.Spec.ReplicatedJobs[0].DependsOn != nil {
 		allErrs = append(allErrs, fmt.Errorf("DependsOn can't be set for the first ReplicatedJob"))
@@ -220,7 +235,7 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, obj runtime.Object) 
 		}
 		// Check that the generated job names for this replicated job will be DNS 1035 compliant.
 		// Use the largest job index as it will have the longest name.
-		longestJobName := placement.GenJobName(js.Name, rJob.Name, int(rJob.Replicas-1))
+		longestJobName := placement.GenJobName(jobSetNameForValidation, rJob.Name, int(rJob.Replicas-1))
 		for _, errMessage := range validation.IsDNS1035Label(longestJobName) {
 			if strings.Contains(errMessage, dns1035MaxLengthExceededErrorMsg) {
 				errMessage = jobNameTooLongErrorMsg
@@ -233,7 +248,7 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, obj runtime.Object) 
 			maxJobIndex := strconv.Itoa(int(rJob.Replicas - 1))
 			maxPodIndex := strconv.Itoa(int(*rJob.Template.Spec.Completions - 1))
 			// Add 5 char suffix to the deterministic part of the pod name to validate the full pod name is compliant.
-			longestPodName := placement.GenPodName(js.Name, rJob.Name, maxJobIndex, maxPodIndex) + "-abcde"
+			longestPodName := placement.GenPodName(jobSetNameForValidation, rJob.Name, maxJobIndex, maxPodIndex) + "-abcde"
 			for _, errMessage := range validation.IsDNS1035Label(longestPodName) {
 				if strings.Contains(errMessage, dns1035MaxLengthExceededErrorMsg) {
 					errMessage = podNameTooLongErrorMsg
@@ -248,6 +263,24 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, obj runtime.Object) 
 				allErrs = append(allErrs, fmt.Errorf("replicatedJob: %s cannot depend on replicatedJob: %s", rJob.Name, dependOnItem.Name))
 			}
 		}
+
+		// Validate in-place restart.
+		if features.Enabled(features.InPlaceRestart) && js.Spec.FailurePolicy != nil && js.Spec.FailurePolicy.RestartStrategy == jobset.InPlaceRestart {
+			// Validate that the backoff limit is set to max int32.
+			if rJob.Template.Spec.BackoffLimit == nil || *rJob.Template.Spec.BackoffLimit != math.MaxInt32 {
+				allErrs = append(allErrs, field.Invalid(fieldPath.Child("template", "spec", "backoffLimit"), rJob.Template.Spec.BackoffLimit, fmt.Sprintf("replicatedJob %s: must be set to %d (MaxInt32) when in-place restart is enabled", rJob.Name, math.MaxInt32)))
+			}
+
+			// Validate that the pod replacement policy is set to Failed.
+			if rJob.Template.Spec.PodReplacementPolicy == nil || *rJob.Template.Spec.PodReplacementPolicy != batchv1.Failed {
+				allErrs = append(allErrs, field.Invalid(fieldPath.Child("template", "spec", "podReplacementPolicy"), rJob.Template.Spec.PodReplacementPolicy, fmt.Sprintf("replicatedJob %s: must be set to %s when in-place restart is enabled", rJob.Name, batchv1.Failed)))
+			}
+
+			// Validate that completions is equal to parallelism.
+			if rJob.Template.Spec.Completions == nil || rJob.Template.Spec.Parallelism == nil || *rJob.Template.Spec.Completions != *rJob.Template.Spec.Parallelism {
+				allErrs = append(allErrs, field.Invalid(fieldPath.Child("template", "spec", "completions"), rJob.Template.Spec.Completions, fmt.Sprintf("replicatedJob %s: completions and parallelism must be set and equal to each other when in-place restart is enabled", rJob.Name)))
+			}
+		}
 	}
 
 	// Validate the success policy's target replicated jobs are valid.
@@ -259,52 +292,124 @@ func (j *jobSetWebhook) ValidateCreate(ctx context.Context, obj runtime.Object) 
 
 	// Validate failure policy
 	if js.Spec.FailurePolicy != nil {
-		failurePolicyErrors := validateFailurePolicy(js.Spec.FailurePolicy, rJobNames)
+		failurePolicyErrors := validateFailurePolicy(js, rJobNames)
 		allErrs = append(allErrs, failurePolicyErrors...)
 	}
 
 	// Validate coordinator, if set.
 	if js.Spec.Coordinator != nil {
 		allErrs = append(allErrs, validateCoordinator(js))
+		allErrs = append(allErrs, validateCoordinatorLabelValue(js, jobSetNameForValidation))
 	}
-	return nil, errors.Join(allErrs...)
+
+	// Validate VolumeClaimPolicies, if set.
+	if len(js.Spec.VolumeClaimPolicies) > 0 {
+		allErrs = append(allErrs, j.validateVolumeClaimPolicies(ctx, js, jobSetNameForValidation, js.Spec.VolumeClaimPolicies)...)
+	}
+
+	return nil, invalidError(js.Name, allErrs)
 }
 
 // ValidateUpdate implements webhook.Validator so a webhook will be registered for the type
-func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, old, newObj runtime.Object) (admission.Warnings, error) {
-	js, ok := newObj.(*jobset.JobSet)
-	if !ok {
-		return nil, fmt.Errorf("expected a JobSet but got a %T", newObj)
+func (j *jobSetWebhook) ValidateUpdate(ctx context.Context, oldJs, newJs *jobset.JobSet) (admission.Warnings, error) {
+	mungedSpec := newJs.Spec.DeepCopy()
+	var errs field.ErrorList
+
+	// Create a map of old ReplicatedJobs by name for safe lookup
+	oldJobsMap := make(map[string]*jobset.ReplicatedJob)
+	for i := range oldJs.Spec.ReplicatedJobs {
+		rjob := &oldJs.Spec.ReplicatedJobs[i]
+		oldJobsMap[rjob.Name] = rjob
 	}
-	oldJS, ok := old.(*jobset.JobSet)
-	if !ok {
-		return nil, fmt.Errorf("expected a JobSet from old object but got a %T", old)
+
+	// Elastic JobSet Validation
+	if features.Enabled(features.ElasticJobSet) {
+		// Check if the JobSet is in a terminal state (Completed or Failed)
+		isTerminal := meta.IsStatusConditionTrue(oldJs.Status.Conditions, string(jobset.JobSetCompleted)) ||
+			meta.IsStatusConditionTrue(oldJs.Status.Conditions, string(jobset.JobSetFailed))
+
+		for index := range newJs.Spec.ReplicatedJobs {
+			newRJob := &newJs.Spec.ReplicatedJobs[index]
+
+			// Safely grab the old replicated job by Name
+			oldRJob, exists := oldJobsMap[newRJob.Name]
+			if !exists {
+				continue // Skip if this is a new job
+			}
+
+			rJobPath := field.NewPath("spec", "replicatedJobs").Index(index).Child("template", "spec")
+
+			// Only allow elastic scaling for Indexed jobs.
+			isIndexedJob := newRJob.Template.Spec.CompletionMode != nil && *newRJob.Template.Spec.CompletionMode == batchv1.IndexedCompletion
+
+			if isIndexedJob {
+				// Check if parallelism and completions have changed
+				parallelismChanged := !ptr.Equal(newRJob.Template.Spec.Parallelism, oldRJob.Template.Spec.Parallelism)
+				completionsChanged := !ptr.Equal(newRJob.Template.Spec.Completions, oldRJob.Template.Spec.Completions)
+
+				if parallelismChanged || completionsChanged {
+					if isTerminal {
+						errs = append(errs, field.Forbidden(rJobPath, "Cannot mutate parallelism or completions when JobSet is in a terminal state (Completed or Failed)"))
+					} else {
+						if parallelismChanged && newRJob.Template.Spec.Parallelism != nil && *newRJob.Template.Spec.Parallelism < 1 {
+							errs = append(errs, field.Invalid(rJobPath.Child("parallelism"), *newRJob.Template.Spec.Parallelism, "parallelism must be >= 1"))
+						}
+						if completionsChanged && newRJob.Template.Spec.Completions != nil && *newRJob.Template.Spec.Completions < 1 {
+							errs = append(errs, field.Invalid(rJobPath.Child("completions"), *newRJob.Template.Spec.Completions, "completions must be >= 1"))
+						}
+						if newRJob.Template.Spec.Parallelism != nil && newRJob.Template.Spec.Completions != nil && *newRJob.Template.Spec.Parallelism != *newRJob.Template.Spec.Completions {
+							errs = append(errs, field.Invalid(rJobPath.Child("completions"), *newRJob.Template.Spec.Completions, "completions must be equal to parallelism for Elastic Indexed Jobs"))
+						}
+					}
+				}
+
+				// Mask parallelism and completions in mungedSpec to bypass the strict immutability check
+				mungedSpec.ReplicatedJobs[index].Template.Spec.Parallelism = oldRJob.Template.Spec.Parallelism
+				mungedSpec.ReplicatedJobs[index].Template.Spec.Completions = oldRJob.Template.Spec.Completions
+			}
+		}
 	}
-	mungedSpec := js.Spec.DeepCopy()
 
 	// Allow pod template to be mutated for suspended JobSets, or JobSets getting suspended.
 	// This is needed for integration with Kueue/DWS.
-	if ptr.Deref(oldJS.Spec.Suspend, false) || ptr.Deref(js.Spec.Suspend, false) {
-		for index := range js.Spec.ReplicatedJobs {
+	if ptr.Deref(oldJs.Spec.Suspend, false) || ptr.Deref(newJs.Spec.Suspend, false) {
+		for index := range newJs.Spec.ReplicatedJobs {
+			newRJob := &newJs.Spec.ReplicatedJobs[index]
+
+			// Safely grab the old replicated job by Name to prevent panics on length mismatch
+			oldRJob, exists := oldJobsMap[newRJob.Name]
+			if !exists {
+				continue
+			}
+
 			// Pod values which must be mutable for Kueue are defined here: https://github.com/kubernetes-sigs/kueue/blob/a50d395c36a2cb3965be5232162cf1fded1bdb08/apis/kueue/v1beta1/workload_types.go#L256-L260
-			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Annotations = oldJS.Spec.ReplicatedJobs[index].Template.Spec.Template.Annotations
-			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Labels = oldJS.Spec.ReplicatedJobs[index].Template.Spec.Template.Labels
-			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.NodeSelector = oldJS.Spec.ReplicatedJobs[index].Template.Spec.Template.Spec.NodeSelector
-			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.Tolerations = oldJS.Spec.ReplicatedJobs[index].Template.Spec.Template.Spec.Tolerations
+			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Annotations = oldRJob.Template.Spec.Template.Annotations
+			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Labels = oldRJob.Template.Spec.Template.Labels
+			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.NodeSelector = oldRJob.Template.Spec.Template.Spec.NodeSelector
+			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.Tolerations = oldRJob.Template.Spec.Template.Spec.Tolerations
 
 			// Pod Scheduling Gates can be updated for batch/v1 Job: https://github.com/kubernetes/kubernetes/blob/ceb58a4dbc671b9d0a2de6d73a1616bc0c299863/pkg/apis/batch/validation/validation.go#L662
-			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.SchedulingGates = oldJS.Spec.ReplicatedJobs[index].Template.Spec.Template.Spec.SchedulingGates
+			mungedSpec.ReplicatedJobs[index].Template.Spec.Template.Spec.SchedulingGates = oldRJob.Template.Spec.Template.Spec.SchedulingGates
 		}
 	}
 
 	// Note that SucccessPolicy and failurePolicy are made immutable via CEL.
-	errs := apivalidation.ValidateImmutableField(mungedSpec.ReplicatedJobs, oldJS.Spec.ReplicatedJobs, field.NewPath("spec").Child("replicatedJobs"))
-	errs = append(errs, apivalidation.ValidateImmutableField(mungedSpec.ManagedBy, oldJS.Spec.ManagedBy, field.NewPath("spec").Child("managedBy"))...)
-	return nil, errs.ToAggregate()
+	errs = append(errs, apivalidation.ValidateImmutableField(mungedSpec.ReplicatedJobs, oldJs.Spec.ReplicatedJobs, field.NewPath("spec").Child("replicatedJobs"))...)
+	errs = append(errs, apivalidation.ValidateImmutableField(newJs.Spec.ManagedBy, oldJs.Spec.ManagedBy, field.NewPath("spec").Child("managedBy"))...)
+
+	if len(errs) == 0 {
+		return nil, nil
+	}
+
+	return nil, apierrors.NewInvalid(
+		schema.GroupKind{Group: "jobset.x-k8s.io", Kind: "JobSet"},
+		newJs.Name,
+		errs,
+	)
 }
 
 // ValidateDelete implements webhook.Validator so a webhook will be registered for the type
-func (j *jobSetWebhook) ValidateDelete(ctx context.Context, obj runtime.Object) (admission.Warnings, error) {
+func (j *jobSetWebhook) ValidateDelete(ctx context.Context, js *jobset.JobSet) (admission.Warnings, error) {
 	return nil, nil
 }
 
@@ -319,10 +424,32 @@ const (
 var ruleNameRegexp = regexp.MustCompile(ruleNameFmt)
 
 // validateFailurePolicy performs validation for jobset failure policies and returns all errors detected.
-func validateFailurePolicy(failurePolicy *jobset.FailurePolicy, rJobNames sets.Set[string]) []error {
+func validateFailurePolicy(js *jobset.JobSet, rJobNames sets.Set[string]) []error {
 	var allErrs []error
+	failurePolicy := js.Spec.FailurePolicy
 	if failurePolicy == nil {
 		return allErrs
+	}
+
+	// Check if any rule has RestartJob action and validate that no replicated job has replicas > maxReplicasPerReplicatedJob.
+	hasRestartJob := false
+	for _, rule := range failurePolicy.Rules {
+		if rule.Action == jobset.RestartJob || rule.Action == jobset.RestartJobAndIgnoreMaxRestarts {
+			hasRestartJob = true
+			break
+		}
+	}
+	if hasRestartJob {
+		if !features.Enabled(features.RestartJob) {
+			allErrs = append(allErrs, fmt.Errorf("RestartJob and RestartJobAndIgnoreMaxRestarts failure policy actions are not allowed when RestartJob feature gate is disabled"))
+			return allErrs // early return for critical error (missing feature gate)
+		}
+		for _, rJob := range js.Spec.ReplicatedJobs {
+			if rJob.Replicas > maxReplicasPerReplicatedJob {
+				allErrs = append(allErrs, fmt.Errorf("JobSet cannot have a failure policy rule with RestartJob or RestartJobAndIgnoreMaxRestarts action and a replicated job with replicas > %d", maxReplicasPerReplicatedJob))
+				break
+			}
+		}
 	}
 
 	// ruleNameToRulesWithName is used to verify that rule names are unique
@@ -396,6 +523,153 @@ func validateCoordinator(js *jobset.JobSet) error {
 	return nil
 }
 
+// If spec will lead to invalid coordinator label value, return error
+// This usually happens when the JobSet name is too long
+func validateCoordinatorLabelValue(js *jobset.JobSet, jobSetName string) error {
+	jsForValidation := js.DeepCopy()
+	jsForValidation.Name = jobSetName
+
+	labelValue := controllers.CoordinatorEndpoint(jsForValidation)
+	errs := validation.IsValidLabelValue(labelValue)
+	if len(errs) > 0 {
+		return fmt.Errorf("spec will lead to invalid label value %q for coordinator label %q (long JobSet / ReplicatedJob / SubDomain name?): %s", labelValue, jobset.CoordinatorKey, strings.Join(errs, ", "))
+	}
+	return nil
+}
+
+// validateVolumeClaimPolicies validates the volume claim policies for the JobSet.
+func (j *jobSetWebhook) validateVolumeClaimPolicies(ctx context.Context, js *jobset.JobSet, jobSetName string, volumeClaimPolicies []jobset.VolumeClaimPolicy) []error {
+	var allErrs []error
+	claimNames := sets.New[string]()
+
+	// Collect all claim names from templates.
+	for policyIdx, policy := range volumeClaimPolicies {
+		fieldPath := field.NewPath("spec", "volumeClaimPolicies").Index(policyIdx)
+		for templateIdx, template := range policy.Templates {
+			templateFieldPath := fieldPath.Child("template").Index(templateIdx)
+
+			// Validate claim name uniqueness.
+			if claimNames.Has(template.Name) {
+				allErrs = append(allErrs, field.Invalid(
+					templateFieldPath.Child("name"),
+					template.Name,
+					"names must be unique for VolumeClaimPolicies template",
+				))
+			}
+
+			// Validate DNS-1123 subdomain name
+			for _, err := range validation.IsDNS1123Subdomain(template.Name) {
+				allErrs = append(allErrs, field.Invalid(templateFieldPath.Child("name"), template.Name, err))
+			}
+
+			// Validate PVC name length limits
+			pvcName := controllers.GeneratePVCName(jobSetName, template.Name)
+			if len(pvcName) > maxVolumeClaimLength {
+				allErrs = append(allErrs, field.Invalid(
+					templateFieldPath.Child("name"),
+					template.Name,
+					"VolumeClaimPolicies template name is too long"))
+			}
+
+			// Validate that template has corresponding volumeMount in at least one container
+			if err := validateReplicatedJobsVolumeClaims(js.Spec.ReplicatedJobs, template.Name); err != nil {
+				allErrs = append(allErrs, err...)
+			}
+
+			// Validate template if PVC with the same name exists.
+			existingPVC := &corev1.PersistentVolumeClaim{}
+			err := j.client.Get(ctx, types.NamespacedName{
+				Name:      pvcName,
+				Namespace: js.Namespace,
+			}, existingPVC)
+			if err == nil {
+				// PVC specs must be the same.
+				if !reflect.DeepEqual(existingPVC.Spec, template.Spec) {
+					allErrs = append(allErrs, field.Invalid(
+						templateFieldPath.Child("spec"),
+						template.Spec,
+						fmt.Sprintf("spec does not match existing PVC %s in namespace %s", pvcName, js.Namespace),
+					))
+				}
+				// Retention policy must be retain for the existing PVC.
+				if policy.RetentionPolicy != nil &&
+					ptr.Deref(policy.RetentionPolicy.WhenDeleted, jobset.RetentionPolicyDelete) != jobset.RetentionPolicyRetain {
+					allErrs = append(allErrs, field.Invalid(
+						fieldPath.Child("retentionPolicy").Child("whenDeleted"),
+						policy.RetentionPolicy.WhenDeleted,
+						"retentionPolicy must be retain when PVC exists",
+					))
+				}
+			} else if !apierrors.IsNotFound(err) {
+				// Error other than NotFound occurred
+				allErrs = append(allErrs, field.InternalError(
+					templateFieldPath,
+					fmt.Errorf("failed to check for existing PVC %s: %w", pvcName, err),
+				))
+			}
+
+			claimNames.Insert(template.Name)
+		}
+	}
+	return allErrs
+}
+
+func validateReplicatedJobsVolumeClaims(rJobs []jobset.ReplicatedJob, volumeClaimName string) []error {
+	var allErrs []error
+	hasMatchingMount := false
+
+	for rJobIdx, rJob := range rJobs {
+		rJobFieldPath := field.NewPath("spec", "replicatedJobs").Index(rJobIdx)
+
+		// Check that ReplicatedJob doesn't have volume with the same name.
+		for volIdx, volume := range rJob.Template.Spec.Template.Spec.Volumes {
+			if volume.Name == volumeClaimName {
+				allErrs = append(allErrs, field.Invalid(
+					rJobFieldPath.Child("template", "spec", "template", "spec", "volumes").Index(volIdx).Child("name"),
+					volume.Name,
+					fmt.Sprintf("volume name conflicts with VolumeClaimPolicy template name: %s", volumeClaimName),
+				))
+			}
+		}
+
+		// Check whether ReplicatedJob initContainers or containers have the desired volume mount.
+		if !hasMatchingMount {
+			for _, container := range rJob.Template.Spec.Template.Spec.InitContainers {
+				if hasVolumeMount(container.VolumeMounts, volumeClaimName) {
+					hasMatchingMount = true
+					break
+				}
+			}
+
+			for _, container := range rJob.Template.Spec.Template.Spec.Containers {
+				if hasVolumeMount(container.VolumeMounts, volumeClaimName) {
+					hasMatchingMount = true
+					break
+				}
+			}
+		}
+	}
+
+	if !hasMatchingMount {
+		allErrs = append(allErrs, field.Invalid(
+			field.NewPath("spec", "replicatedJobs"),
+			rJobs,
+			fmt.Sprintf("replicatedJob containers don't have a matching volumeMount: %s from VolumeClaimPolicies", volumeClaimName),
+		))
+	}
+	return allErrs
+}
+
+// hasVolumeMount checks if volumeMounts have mount with the provided name.
+func hasVolumeMount(volumeMounts []corev1.VolumeMount, volumeMountName string) bool {
+	for _, volumeMount := range volumeMounts {
+		if volumeMount.Name == volumeMountName {
+			return true
+		}
+	}
+	return false
+}
+
 // replicatedJobByName fetches the replicatedJob spec from the JobSet by name.
 // Returns nil if no replicatedJob with the given name exists.
 func replicatedJobByName(js *jobset.JobSet, replicatedJob string) *jobset.ReplicatedJob {
@@ -405,4 +679,48 @@ func replicatedJobByName(js *jobset.JobSet, replicatedJob string) *jobset.Replic
 		}
 	}
 	return nil
+}
+
+func getJobSetNameForValidation(js *jobset.JobSet) string {
+	if js.Name != "" {
+		return js.Name
+	}
+	if js.GenerateName != "" {
+		return names.SimpleNameGenerator.GenerateName(js.GenerateName)
+	}
+	return ""
+}
+
+// toFieldErrorList converts a slice of errors (which may contain a mix of
+// *field.Error and plain errors) into a field.ErrorList. Existing *field.Error
+// values are preserved as-is; plain errors are wrapped as field.InternalError.
+func toFieldErrorList(errs []error) field.ErrorList {
+	var fieldErrs field.ErrorList
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		var fe *field.Error
+		if errors.As(err, &fe) {
+			fieldErrs = append(fieldErrs, fe)
+		} else {
+			fieldErrs = append(fieldErrs, field.InternalError(nil, err))
+		}
+	}
+	return fieldErrs
+}
+
+// invalidError converts a list of validation errors into an
+// *apierrors.StatusError with HTTP 422 (Unprocessable Entity) and reason
+// "Invalid". Returns nil if there are no errors.
+func invalidError(name string, errs []error) error {
+	fieldErrs := toFieldErrorList(errs)
+	if len(fieldErrs) == 0 {
+		return nil
+	}
+	return apierrors.NewInvalid(
+		schema.GroupKind{Group: "jobset.x-k8s.io", Kind: "JobSet"},
+		name,
+		fieldErrs,
+	)
 }
